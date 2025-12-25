@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en" class=""><head><script>window.livecodes = window.livecodes || {};</script><title>Untitled Project</title><meta name="title" content="Untitled Project"><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0"><link rel="stylesheet" href="./style.css"><script src="https://cdn.jsdelivr.net/npm/es-module-shims@1.10.0/dist/es-module-shims.js" async=""></script><script type="importmap">{
+  "imports": {}
+}</script></head><body>
+
+
+<meta charset="UTF-8">
+<title>MP4 to MP3 Merger</title>
+<script src="https://unpkg.com/lamejs@1.2.0/lame.min.js"></script>
+<style>
+body {
+    background:#0f0f0f;
+    color:white;
+    font-family:Arial, sans-serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    height:100vh;
+    gap:15px;
+}
+button,input {
+    padding:12px 18px;
+    font-size:16px;
+}
+audio {
+    width:90%;
+}
+</style>
+
+
+
+<h2>Merge 2 MP4s → MP3</h2>
+
+<input type="file" id="files" accept="video/mp4" multiple="">
+<button onclick="process()">Merge &amp; Convert</button>
+<button onclick="downloadMP3()" disabled="" id="dl">Download MP3</button>
+
+<audio id="player" controls=""></audio>
+
+<script>
+const ctx = new AudioContext();
+let mergedPCM = null;
+let sampleRate = 44100;
+
+async function decode(file) {
+    const array = await file.arrayBuffer();
+    return await ctx.decodeAudioData(array);
+}
+
+async function process() {
+    const files = [...document.getElementById("files").files];
+    if (files.length !== 2) {
+        alert("Please select exactly 2 MP4 files");
+        return;
+    }
+
+    const buffers = await Promise.all(files.map(decode));
+
+    sampleRate = buffers[0].sampleRate;
+    const totalLength = buffers.reduce((a,b)=>a+b.length,0);
+
+    mergedPCM = new Float32Array(totalLength);
+    let offset = 0;
+
+    buffers.forEach(buf => {
+        mergedPCM.set(buf.getChannelData(0), offset);
+        offset += buf.length;
+    });
+
+    playMerged();
+    document.getElementById("dl").disabled = false;
+}
+
+function playMerged() {
+    const buffer = ctx.createBuffer(1, mergedPCM.length, sampleRate);
+    buffer.getChannelData(0).set(mergedPCM);
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start();
+
+    document.getElementById("player").src =
+        URL.createObjectURL(bufferToWav(buffer));
+}
+
+function downloadMP3() {
+    const mp3 = encodeMP3(mergedPCM, sampleRate);
+    const blob = new Blob(mp3, { type: "audio/mp3" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "merged.mp3";
+    a.click();
+}
+
+/* ---------- MP3 ENCODER ---------- */
+function encodeMP3(samples, sampleRate) {
+    const encoder = new lamejs.Mp3Encoder(1, sampleRate, 192);
+    const mp3Data = [];
+    const block = 1152;
+
+    for (let i = 0; i < samples.length; i += block) {
+        const chunk = samples.subarray(i, i + block);
+        const int16 = new Int16Array(chunk.length);
+        for (let j = 0; j < chunk.length; j++) {
+            int16[j] = Math.max(-1, Math.min(1, chunk[j])) * 32767;
+        }
+        const mp3buf = encoder.encodeBuffer(int16);
+        if (mp3buf.length) mp3Data.push(mp3buf);
+    }
+
+    const end = encoder.flush();
+    if (end.length) mp3Data.push(end);
+
+    return mp3Data;
+}
+
+/* ---------- WAV PREVIEW ---------- */
+function bufferToWav(buffer) {
+    const len = buffer.length * 2;
+    const view = new DataView(new ArrayBuffer(44 + len));
+    const data = buffer.getChannelData(0);
+
+    write(view, 0, "RIFF");
+    view.setUint32(4, 36 + len, true);
+    write(view, 8, "WAVEfmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, buffer.sampleRate, true);
+    view.setUint32(28, buffer.sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    write(view, 36, "data");
+    view.setUint32(40, len, true);
+
+    let offset = 44;
+    for (let i = 0; i < data.length; i++) {
+        view.setInt16(offset, data[i] * 32767, true);
+        offset += 2;
+    }
+
+    return new Blob([view], { type: "audio/wav" });
+}
+
+function write(view, offset, str) {
+    for (let i = 0; i < str.length; i++)
+        view.setUint8(offset + i, str.charCodeAt(i));
+}
+</script>
+
+
+
+<script src="./script.js"></script></body></html>
